@@ -1,7 +1,37 @@
-export function App() {
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { AuthProvider, useAuth } from '../features/auth/AuthContext'
+import { LoginPage } from '../features/auth/LoginPage'
+import { ProtectedRoute } from '../features/auth/ProtectedRoute'
+import { SignupPage } from '../features/auth/SignupPage'
+
+// the real dashboard arrives with the notes ui pr
+function DashboardPlaceholder() {
+  const { user, logOut } = useAuth()
+
   return (
     <main>
-      <p>notes app coming together, one PR at a time</p>
+      <p>signed in as {user?.email}</p>
+      <p>your notes will live here</p>
+      <button type="button" onClick={() => void logOut()}>
+        log out
+      </button>
     </main>
+  )
+}
+
+export function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/signup" element={<SignupPage />} />
+          <Route element={<ProtectedRoute />}>
+            <Route path="/" element={<DashboardPlaceholder />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
   )
 }
