@@ -85,21 +85,25 @@ export async function refreshAccessToken(): Promise<string | null> {
 }
 
 async function doRefresh(): Promise<string | null> {
+  const tokenBefore = accessToken
   try {
     const response = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' })
     if (!response.ok) {
-      accessToken = null
+      // forget the token only when the server says the session is gone,
+      // and only if a newer login did not replace it while this refresh waited
+      if (response.status === 401 && accessToken === tokenBefore) {
+        accessToken = null
+      }
       return null
     }
     const data = (await response.json()) as { accessToken?: string }
     if (!data.accessToken) {
-      accessToken = null
       return null
     }
     accessToken = data.accessToken
     return accessToken
   } catch {
-    accessToken = null
+    // network trouble is temporary, so keep the current token
     return null
   }
 }

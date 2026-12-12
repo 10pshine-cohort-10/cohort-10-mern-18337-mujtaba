@@ -91,4 +91,19 @@ describe('api client', () => {
     expect(getAccessToken()).toBe(null)
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
+
+  it('keeps the token when the refresh fails for a temporary reason', async () => {
+    setAccessToken('still-valid')
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(401, { error: { code: 'TOKEN_EXPIRED', message: 'token expired' } }))
+      .mockResolvedValueOnce(jsonResponse(503, { error: { code: 'INTERNAL_ERROR', message: 'try again later' } }))
+
+    const error = await apiFetch('/api/notes').catch((err: unknown) => err)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).status).toBe(401)
+    // a 503 from the refresh endpoint says nothing about the session,
+    // so the token survives and later requests can try again
+    expect(getAccessToken()).toBe('still-valid')
+  })
 })
