@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom'
 import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { App } from './App'
 
 describe('app', () => {
@@ -53,5 +54,41 @@ describe('app', () => {
       expect(screen.getByText('signed in as amina@example.com')).toBeInTheDocument()
     })
     expect(screen.queryByRole('heading', { name: 'log in' })).not.toBeInTheDocument()
+  })
+
+  it('stays signed in and shows an error when logout fails', async () => {
+    const user = userEvent.setup()
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonBody(200, {
+          user: { id: 'u1', email: 'amina@example.com', name: 'Amina', createdAt: '', updatedAt: '' },
+          accessToken: 'restored-token',
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonBody(200, {
+          id: 'u1',
+          email: 'amina@example.com',
+          name: 'Amina',
+          createdAt: '',
+          updatedAt: '',
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonBody(500, { error: { code: 'INTERNAL_ERROR', message: 'the server had trouble' } }),
+      )
+
+    render(<App />)
+
+    await waitFor(() => {
+      expect(screen.getByText('signed in as amina@example.com')).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole('button', { name: 'log out' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('could not log out')
+    })
+    expect(screen.getByText('signed in as amina@example.com')).toBeInTheDocument()
   })
 })

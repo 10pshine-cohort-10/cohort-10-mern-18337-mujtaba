@@ -1,6 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { refreshAccessToken, setAccessToken } from '../../lib/api-client'
+import { getAccessToken, refreshAccessToken, setAccessToken } from '../../lib/api-client'
 import { fetchCurrentUser, logIn as apiLogIn, logOut as apiLogOut, signUp as apiSignUp } from './auth.api'
 import type { User } from './auth.api'
 
@@ -17,56 +17,59 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
+  // bumped whenever a login or signup succeeds, so a still pending
+  // session restore from before cannot overwrite the newer session
+  const sessionGenerationRef = useRef(0)
 
-  // restore the session from the refresh cookie on first load
   useEffect(() => {
-    let cancelled = false
+    const generation = sessionGenerationRef.current
+
     async function restore() {
-      const token = await refreshAccessToken()
-      if (!token || cancelled) {
-        if (!cancelled) {
-          setLoading(false)
-        }
-        return
-      }
       try {
+        await refreshAccessToken()
+        // a refresh that failed temporarily may have kept an existing token,
+        // so the session can still be valid even without a fresh token
+        const token = getAccessToken()
+        if (sessionGenerationRef.current !== generation || !token) {
+          return
+        }
         const me = await fetchCurrentUser()
-        if (!cancelled) {
-          setUser(me)
+        if (sessionGenerationRef.current !== generation) {
+          return
         }
+        setUser(me)
       } catch {
-        setAccessToken(null)
-      } finally {
-        if (!cancelled) {
-          setLoading(false)
+        if (sessionGenerationRef.current === generation) {
+          setAccessToken(null)
+          setUser(null)
         }
+      } finally {
+        setLoading(false)
       }
     }
     void restore()
-    return () => {
-      cancelled = true
-    }
   }, [])
 
   const logIn = useCallback(async (email: string, password: string) => {
+    sessionGenerationRef.current += 1
     const result = await apiLogIn({ email, password })
     setAccessToken(result.accessToken)
     setUser(result.user)
   }, [])
 
   const signUp = useCallback(async (name: string, email: string, password: string) => {
+    sessionGenerationRef.current += 1
     const result = await apiSignUp({ name, email, password })
     setAccessToken(result.accessToken)
     setUser(result.user)
   }, [])
 
   const logOut = useCallback(async () => {
-    try {
-      await apiLogOut()
-    } finally {
-      setAccessToken(null)
-      setUser(null)
-    }
+    // local state is cleared only after the server confirmed the logout,
+    // so an offline visitor stays signed in and sees the failure instead
+    await apiLogOut()
+    setAccessToken(null)
+    setUser(null)
   }, [])
 
   const value = useMemo(
