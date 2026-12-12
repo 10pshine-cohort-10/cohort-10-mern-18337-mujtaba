@@ -86,7 +86,8 @@ describe('api client', () => {
 
     expect(error).toBeInstanceOf(ApiError)
     expect((error as ApiError).status).toBe(401)
-    expect((error as ApiError).message).toBe('please log in')
+    expect((error as ApiError).code).toBe('TOKEN_EXPIRED')
+    expect((error as ApiError).message).toBe('token expired')
     expect(getAccessToken()).toBe(null)
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
