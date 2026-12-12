@@ -1,11 +1,11 @@
 import { apiFetch, ApiError, getAccessToken, setAccessToken } from './api-client'
 
 describe('api client', () => {
-  const fetchMock = jest.fn()
+  const fetchMock = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
 
   beforeEach(() => {
     fetchMock.mockReset()
-    globalThis.fetch = fetchMock as unknown as typeof fetch
+    globalThis.fetch = fetchMock
     setAccessToken(null)
   })
 

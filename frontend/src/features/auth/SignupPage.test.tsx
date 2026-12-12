@@ -19,15 +19,15 @@ function renderSignupPage() {
 }
 
 describe('signup page', () => {
-  const fetchMock = jest.fn()
+  const fetchMock = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
 
   beforeEach(() => {
     fetchMock.mockReset()
-    globalThis.fetch = fetchMock as unknown as typeof fetch
+    globalThis.fetch = fetchMock
   })
 
-  function jsonBody(status: number, body: unknown) {
-    return { ok: status >= 200 && status < 300, status, json: async () => body }
+  function jsonBody(status: number, body: unknown): Response {
+    return { ok: status >= 200 && status < 300, status, json: async () => body } as Response
   }
 
   it('shows the signup form', () => {
