@@ -12,6 +12,11 @@ interface ErrorBody {
   }
 }
 
+interface MappedError {
+  appError: AppError
+  original: unknown
+}
+
 export function notFoundHandler(req: Request, res: Response): void {
   const body: ErrorBody = {
     error: {
@@ -25,7 +30,7 @@ export function notFoundHandler(req: Request, res: Response): void {
 
 // express gives every thrown or rejected error to this middleware exactly once
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction): void {
-  const appError = toAppError(err)
+  const { appError, original } = toAppError(err)
   const requestId = String(req.id)
 
   const body: ErrorBody = {
@@ -40,7 +45,8 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   }
 
   if (appError.statusCode >= 500) {
-    req.log.error({ err: appError, requestId }, 'request failed with a server error')
+    // the sanitized error carries no debugging clues, so log the original failure
+    req.log.error({ err: original, requestId }, 'request failed with a server error')
   } else {
     req.log.warn({ code: appError.code, message: appError.message, requestId }, 'request failed')
   }
@@ -48,30 +54,41 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   res.status(appError.statusCode).json(body)
 }
 
-function toAppError(err: unknown): AppError {
+function toAppError(err: unknown): MappedError {
   if (err instanceof AppError) {
-    return err
+    return { appError: err, original: err }
   }
   if (err instanceof ZodError) {
     const details: ErrorDetail[] = err.issues.map((issue) => ({
       path: issue.path.join('.'),
       message: issue.message,
     }))
-    return new ValidationError('validation failed', details)
+    return { appError: new ValidationError('validation failed', details), original: err }
   }
   if (err instanceof SyntaxError) {
     // express json parsing reports malformed bodies as SyntaxError
-    return new ValidationError('request body is not valid json')
+    return { appError: new ValidationError('request body is not valid json'), original: err }
   }
-  if (isHttpErrorWithStatus(err, 413)) {
-    return new PayloadTooLargeError()
+  const status = httpStatusOf(err)
+  if (status === 413) {
+    return { appError: new PayloadTooLargeError(), original: err }
   }
-  return new InternalError()
+  if (status === 415) {
+    return {
+      appError: new AppError(415, 'UNSUPPORTED_MEDIA_TYPE', 'the request content type is not supported'),
+      original: err,
+    }
+  }
+  if (status !== undefined && status >= 400 && status < 500) {
+    return { appError: new AppError(status, 'BAD_REQUEST', 'the request could not be processed'), original: err }
+  }
+  return { appError: new InternalError(), original: err }
 }
 
-function isHttpErrorWithStatus(err: unknown, status: number): boolean {
+function httpStatusOf(err: unknown): number | undefined {
   if (typeof err !== 'object' || err === null || !('statusCode' in err)) {
-    return false
+    return undefined
   }
-  return (err as { statusCode: unknown }).statusCode === status
+  const status = (err as { statusCode: unknown }).statusCode
+  return typeof status === 'number' ? status : undefined
 }

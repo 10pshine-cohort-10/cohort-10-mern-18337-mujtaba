@@ -33,4 +33,14 @@ describe('app', () => {
     expect(res.status).to.equal(400)
     expect(res.body.error.code).to.equal('VALIDATION_ERROR')
   })
+
+  it('keeps the parser status for unsupported charsets', async () => {
+    const res = await request(buildTestApp())
+      .post('/api/health')
+      .set('content-type', 'application/json; charset=iso-8859-1')
+      .send('{}')
+
+    expect(res.status).to.equal(415)
+    expect(res.body.error.code).to.equal('UNSUPPORTED_MEDIA_TYPE')
+  })
 })
