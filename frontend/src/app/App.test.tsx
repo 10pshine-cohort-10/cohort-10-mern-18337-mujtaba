@@ -27,11 +27,12 @@ describe('app', () => {
     return { ok: status >= 200 && status < 300, status, json: async () => body } as Response
   }
 
-  // a signed in visit restores the session, loads the profile, then the notes
+  // a signed in visit restores the session, loads the profile, then the notes.
+  // the shapes here are the ones the backend really sends
   function queueSignedInVisit(notes: unknown = emptyNotes) {
     fetchMock
       .mockResolvedValueOnce(jsonBody(200, { user: account, accessToken: 'restored-token' }))
-      .mockResolvedValueOnce(jsonBody(200, account))
+      .mockResolvedValueOnce(jsonBody(200, { user: account }))
       .mockResolvedValueOnce(jsonBody(200, notes))
   }
 
