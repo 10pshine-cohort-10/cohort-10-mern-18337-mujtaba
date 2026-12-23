@@ -1,7 +1,17 @@
 import '@testing-library/jest-dom'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from './App'
+
+const account = {
+  id: 'u1',
+  email: 'amina@example.com',
+  name: 'Amina',
+  createdAt: '',
+  updatedAt: '',
+}
+
+const emptyNotes = { data: [], meta: { page: 1, limit: 12, total: 0 } }
 
 describe('app', () => {
   const fetchMock = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
@@ -17,6 +27,14 @@ describe('app', () => {
     return { ok: status >= 200 && status < 300, status, json: async () => body } as Response
   }
 
+  // a signed in visit restores the session, loads the profile, then the notes
+  function queueSignedInVisit(notes: unknown = emptyNotes) {
+    fetchMock
+      .mockResolvedValueOnce(jsonBody(200, { user: account, accessToken: 'restored-token' }))
+      .mockResolvedValueOnce(jsonBody(200, account))
+      .mockResolvedValueOnce(jsonBody(200, notes))
+  }
+
   it('redirects a signed out visitor from the dashboard to the login page', async () => {
     // the session restore fails, so there is no user
     fetchMock.mockResolvedValueOnce(
@@ -30,53 +48,58 @@ describe('app', () => {
     })
   })
 
-  it('greets a signed in visitor on the dashboard', async () => {
-    fetchMock
-      .mockResolvedValueOnce(
-        jsonBody(200, {
-          user: { id: 'u1', email: 'amina@example.com', name: 'Amina', createdAt: '', updatedAt: '' },
-          accessToken: 'restored-token',
-        }),
-      )
-      .mockResolvedValueOnce(
-        jsonBody(200, {
-          id: 'u1',
-          email: 'amina@example.com',
-          name: 'Amina',
-          createdAt: '',
-          updatedAt: '',
-        }),
-      )
+  it('greets a signed in visitor on an empty dashboard', async () => {
+    queueSignedInVisit()
 
     render(<App />)
 
-    await waitFor(() => {
-      expect(screen.getByText('signed in as amina@example.com')).toBeInTheDocument()
-    })
+    expect(await screen.findByText(/no notes yet/)).toBeInTheDocument()
+    expect(screen.getByText('signed in as amina@example.com')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'log in' })).not.toBeInTheDocument()
+  })
+
+  it('lists the notes of the signed in visitor', async () => {
+    queueSignedInVisit({
+      data: [
+        {
+          id: 'n1',
+          title: 'weekly plan',
+          excerpt: 'monday: review the roadmap',
+          tags: [],
+          status: 'active',
+          isPinned: false,
+          createdAt: '',
+          updatedAt: '2026-12-01T09:00:00.000Z',
+        },
+      ],
+      meta: { page: 1, limit: 12, total: 1 },
+    })
+
+    render(<App />)
+
+    const main = await screen.findByRole('main')
+    expect(await within(main).findByRole('link', { name: 'weekly plan' })).toHaveAttribute('href', '/notes/n1')
+    expect(within(main).getByText('1 note')).toBeInTheDocument()
+  })
+
+  it('opens the editor from the new note link', async () => {
+    const user = userEvent.setup()
+    queueSignedInVisit()
+
+    render(<App />)
+
+    await user.click(await screen.findByRole('link', { name: 'new note' }))
+
+    expect(await screen.findByRole('heading', { name: 'new note' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'create note' })).toBeInTheDocument()
   })
 
   it('stays signed in and shows an error when logout fails', async () => {
     const user = userEvent.setup()
-    fetchMock
-      .mockResolvedValueOnce(
-        jsonBody(200, {
-          user: { id: 'u1', email: 'amina@example.com', name: 'Amina', createdAt: '', updatedAt: '' },
-          accessToken: 'restored-token',
-        }),
-      )
-      .mockResolvedValueOnce(
-        jsonBody(200, {
-          id: 'u1',
-          email: 'amina@example.com',
-          name: 'Amina',
-          createdAt: '',
-          updatedAt: '',
-        }),
-      )
-      .mockResolvedValueOnce(
-        jsonBody(500, { error: { code: 'INTERNAL_ERROR', message: 'the server had trouble' } }),
-      )
+    queueSignedInVisit()
+    fetchMock.mockResolvedValueOnce(
+      jsonBody(500, { error: { code: 'INTERNAL_ERROR', message: 'the server had trouble' } }),
+    )
 
     render(<App />)
 
@@ -90,5 +113,21 @@ describe('app', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('could not log out')
     })
     expect(screen.getByText('signed in as amina@example.com')).toBeInTheDocument()
+  })
+
+  it('returns to the login page after a successful logout', async () => {
+    const user = userEvent.setup()
+    queueSignedInVisit()
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 204, json: async () => ({}) } as Response)
+
+    render(<App />)
+
+    await waitFor(() => {
+      expect(screen.getByText('signed in as amina@example.com')).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole('button', { name: 'log out' }))
+
+    expect(await screen.findByRole('heading', { name: 'log in' })).toBeInTheDocument()
   })
 })
