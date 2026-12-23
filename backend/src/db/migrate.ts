@@ -7,10 +7,21 @@ import type { DbConfig } from './pool.js'
 
 const MIGRATIONS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations')
 
+// a named mysql lock, so two migration runs cannot execute the same file at once
+const LOCK_NAME = 'notes_app_schema_migrations'
+const LOCK_WAIT_SECONDS = 30
+
 interface MigrationRow extends RowDataPacket {
   name: string
 }
 
+interface LockRow extends RowDataPacket {
+  acquired: number | null
+}
+
+// applies every migration file that is not recorded yet, in name order.
+// the files use CREATE TABLE IF NOT EXISTS, so a run that was interrupted
+// after creating a table but before recording it can simply be run again.
 export async function runMigrations(config: DbConfig): Promise<string[]> {
   const connection = await createConnection({
     host: config.host,
@@ -23,7 +34,18 @@ export async function runMigrations(config: DbConfig): Promise<string[]> {
     allowPublicKeyRetrieval: true,
   })
 
+  // the lock lives on this connection, so it goes away if the process dies
+  let locked = false
   try {
+    const [lockRows] = await connection.query<LockRow[]>('SELECT GET_LOCK(?, ?) AS acquired', [
+      LOCK_NAME,
+      LOCK_WAIT_SECONDS,
+    ])
+    locked = Number(lockRows[0]?.acquired) === 1
+    if (!locked) {
+      throw new Error(`could not get the migration lock within ${LOCK_WAIT_SECONDS}s, another run may be in progress`)
+    }
+
     await connection.query(
       'CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(255) PRIMARY KEY, applied_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3))',
     )
@@ -45,6 +67,12 @@ export async function runMigrations(config: DbConfig): Promise<string[]> {
 
     return appliedNow
   } finally {
-    await connection.end()
+    try {
+      if (locked) {
+        await connection.query('SELECT RELEASE_LOCK(?)', [LOCK_NAME])
+      }
+    } finally {
+      await connection.end()
+    }
   }
 }

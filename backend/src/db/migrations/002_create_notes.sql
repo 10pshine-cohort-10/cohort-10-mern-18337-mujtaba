@@ -1,4 +1,4 @@
-CREATE TABLE notes (
+CREATE TABLE IF NOT EXISTS notes (
   id CHAR(36) PRIMARY KEY,
   user_id CHAR(36) NOT NULL,
   title VARCHAR(200) NOT NULL DEFAULT 'Untitled',

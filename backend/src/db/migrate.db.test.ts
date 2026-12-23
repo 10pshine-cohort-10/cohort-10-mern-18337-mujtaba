@@ -43,4 +43,28 @@ runDbTests('migration runner', () => {
     expect(first).to.have.length(0)
     expect(second).to.have.length(0)
   })
+
+  it('pins every pooled session to utc', async () => {
+    const [rows] = await pool.query<RowDataPacket[]>('SELECT @@session.time_zone AS zone')
+
+    expect(rows[0]?.zone).to.equal('+00:00')
+  })
+
+  it('resumes a migration whose table exists but was never recorded', async () => {
+    // the state left behind when a run dies between the ddl and the ledger insert
+    await pool.query("DELETE FROM schema_migrations WHERE name = '002_create_notes.sql'")
+
+    const applied = await runMigrations(testDbConfigFromEnv())
+
+    expect(applied).to.deep.equal(['002_create_notes.sql'])
+    expect(await tableExists('notes')).to.equal(true)
+  })
+
+  it('lets concurrent runs take turns instead of applying the same file twice', async () => {
+    await pool.query("DELETE FROM schema_migrations WHERE name = '003_create_refresh_tokens.sql'")
+
+    const [first, second] = await Promise.all([runMigrations(testDbConfigFromEnv()), runMigrations(testDbConfigFromEnv())])
+
+    expect([...first, ...second]).to.deep.equal(['003_create_refresh_tokens.sql'])
+  })
 })
