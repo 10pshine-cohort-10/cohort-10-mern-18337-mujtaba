@@ -25,6 +25,8 @@ export async function prepareTestDatabase(): Promise<Pool> {
     port: config.port,
     user: config.user,
     password: config.password,
+    // mysql 8 asks for the rsa public key over plaintext on first connect
+    allowPublicKeyRetrieval: true,
   })
   await setup.query(`CREATE DATABASE IF NOT EXISTS \`${config.database}\``)
   await setup.end()
