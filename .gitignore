@@ -1,0 +1,15 @@
+# dependencies
+node_modules/
+
+# builds
+dist/
+coverage/
+
+# environment
+.env
+.env.local
+.env.*.local
+
+# logs and os noise
+*.log
+.DS_Store
