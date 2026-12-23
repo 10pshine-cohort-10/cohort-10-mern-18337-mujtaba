@@ -159,7 +159,7 @@ export class NotesRepository {
     // page and limit are clamped integers computed above, never raw client input
     const [rows] = await this.pool.execute<NoteRow[]>(
       `SELECT ${SELECT_COLUMNS} FROM notes WHERE ${where}
-       ORDER BY updated_at DESC
+       ORDER BY updated_at DESC, id DESC
        LIMIT ${limit} OFFSET ${offset}`,
       params,
     )

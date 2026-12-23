@@ -86,6 +86,23 @@ runDbTests('notes repository', () => {
     expect(page2.items[0]?.id).to.equal(oldest.id)
   })
 
+  it('orders notes that share an update time by id, so pages never skip or repeat', async () => {
+    const ids = [
+      '00000000-0000-4000-8000-00000000000a',
+      '00000000-0000-4000-8000-00000000000b',
+      '00000000-0000-4000-8000-00000000000c',
+    ]
+    for (const id of ids) {
+      await notes.create(sampleNote({ id }))
+    }
+    // force the tie that the previous test avoids by pausing between inserts
+    await pool.execute("UPDATE notes SET updated_at = '2026-01-01 00:00:00.000' WHERE user_id = ?", [userId])
+
+    const page = await notes.list(userId, { status: 'all', page: 1, limit: 10 })
+
+    expect(page.items.map((item) => item.id)).to.deep.equal([...ids].reverse())
+  })
+
   it('filters the list by status', async () => {
     await notes.create(sampleNote({ title: 'kept', status: 'active' }))
     await notes.create(sampleNote({ title: 'stored away', status: 'archived' }))

@@ -1,5 +1,5 @@
 import { createPool } from 'mysql2/promise'
-import type { Pool } from 'mysql2/promise'
+import type { Pool, PoolConnection } from 'mysql2/promise'
 
 export interface DbConfig {
   host: string
@@ -10,7 +10,7 @@ export interface DbConfig {
 }
 
 export function createDbPool(config: DbConfig): Pool {
-  return createPool({
+  const pool = createPool({
     host: config.host,
     port: config.port,
     user: config.user,
@@ -24,4 +24,19 @@ export function createDbPool(config: DbConfig): Pool {
     // which mysql2 refuses unless this is set. fine for local development.
     allowPublicKeyRetrieval: true,
   })
+
+  // the timezone option only tells mysql2 how to read dates. column defaults
+  // like created_at use the server session zone, so every session is pinned to utc
+  pool.on('connection', (connection: PoolConnection) => {
+    // the pool hands out the callback style connection here, even in the promise api
+    const raw = connection as unknown as { query(sql: string, done: (error: Error | null) => void): void }
+    raw.query("SET time_zone = '+00:00'", (error) => {
+      // a session that could not be pinned is not safe to hand to the app
+      if (error) {
+        connection.destroy()
+      }
+    })
+  })
+
+  return pool
 }
