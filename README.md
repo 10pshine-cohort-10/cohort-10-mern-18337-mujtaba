@@ -23,9 +23,13 @@ requires node 24 (see `.nvmrc`) and mysql 8.
 ```bash
 npm run dev        # api on http://localhost:4000
 npm test           # unit tests, no database needed
-npm run test:integration   # needs mysql (defaults to the compose test service on port 3307)
+npm run test:integration   # needs mysql, see below
 npm run lint && npm run typecheck
 ```
 
-integration tests read `TEST_DB_*` variables from `.env` (see `.env.example`). with `docker compose up -d mysql-test`, set `TEST_DB_PORT=3307`.
+integration tests read `TEST_DB_*` variables from `backend/.env` (see `.env.example`), and explicit environment variables win over it. the values in `.env.example` match `docker compose up -d mysql-test`, so after copying the file this just works:
+
+```bash
+TEST_DB_PORT=3307 TEST_DB_USER=notes_app TEST_DB_PASSWORD=notes_app npm run test:integration
+```
 
