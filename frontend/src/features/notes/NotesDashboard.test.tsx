@@ -98,6 +98,14 @@ describe('notes dashboard', () => {
     })
   })
 
+  it('keeps one name for the pin button and shows the state as pressed', async () => {
+    listMock.mockResolvedValue(listOf([summary({ isPinned: true })]))
+    renderDashboard()
+
+    const pinButton = await screen.findByRole('button', { name: 'pin note', pressed: true })
+    expect(pinButton).toHaveTextContent('pinned')
+  })
+
   it('deletes a note only after confirmation', async () => {
     const user = userEvent.setup()
     listMock.mockResolvedValue(listOf([summary()]))

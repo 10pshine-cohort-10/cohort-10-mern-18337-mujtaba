@@ -41,13 +41,13 @@ export function NoteCard({ note, busy, onTogglePin, onDelete }: NoteCardProps) {
             {note.title}
           </Link>
         </h2>
+        {/* a toggle keeps one name, the pressed state already says whether it is pinned */}
         <button
           type="button"
           onClick={() => onTogglePin(note)}
           disabled={busy}
           aria-pressed={note.isPinned}
-          aria-label={note.isPinned ? 'unpin note' : 'pin note'}
-          title={note.isPinned ? 'unpin note' : 'pin note'}
+          aria-label="pin note"
           className="shrink-0 rounded px-2 py-1 text-sm text-slate-500 hover:text-slate-900 disabled:opacity-50"
         >
           {note.isPinned ? 'pinned' : 'pin'}
