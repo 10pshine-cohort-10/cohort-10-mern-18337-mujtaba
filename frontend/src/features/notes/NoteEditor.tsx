@@ -124,6 +124,9 @@ export function NoteEditor({ content, onChange, onEditorReady, readOnly = false 
   // the document currently shown. content that this editor produced itself is not
   // pushed back in, which would put the cursor back at the start on every keystroke
   const shownContent = useRef(content)
+  // true while the editor is being moved to newer server content, so that
+  // sync is not reported as an edit the user made
+  const syncingExternal = useRef(false)
 
   const editor = useEditor({
     extensions: [
@@ -143,8 +146,9 @@ export function NoteEditor({ content, onChange, onEditorReady, readOnly = false 
     shouldRerenderOnTransaction: true,
     onUpdate: ({ editor: current, transaction }) => {
       // an update is only worth reporting when the document really changed.
-      // switching the editable state also reports one, and nothing was typed then
-      if (!transaction.docChanged) {
+      // switching the editable state also reports one, and nothing was typed then.
+      // the same applies while external content is being applied
+      if (!transaction.docChanged || syncingExternal.current) {
         return
       }
       const next = current.getJSON() as NoteDocument
@@ -156,8 +160,10 @@ export function NoteEditor({ content, onChange, onEditorReady, readOnly = false 
 
   useEffect(() => {
     if (editor && shownContent.current !== content) {
+      syncingExternal.current = true
       shownContent.current = content
       editor.commands.setContent(content)
+      syncingExternal.current = false
     }
   }, [content, editor])
 

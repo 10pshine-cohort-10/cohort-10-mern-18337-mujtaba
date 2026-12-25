@@ -172,4 +172,58 @@ describe('app', () => {
     expect(screen.queryByText('not for anyone else')).not.toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('loading your notes')
   })
+
+  it('asks before logging out while the editor holds unsaved changes', async () => {
+    const user = userEvent.setup()
+    const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    queueSignedInVisit({
+      data: [
+        {
+          id: 'n1',
+          title: 'draft in progress',
+          excerpt: 'half written',
+          tags: [],
+          status: 'active',
+          isPinned: false,
+          createdAt: '',
+          updatedAt: '2026-12-01T09:00:00.000Z',
+        },
+      ],
+      meta: { page: 1, limit: 12, total: 1 },
+    })
+
+    render(<App />)
+
+    // the editor loads the full note when it opens, so the response is queued
+    // before the link is clicked
+    fetchMock.mockResolvedValueOnce(
+      jsonBody(200, {
+        note: {
+          id: 'n1',
+          title: 'draft in progress',
+          content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'half written' }] }] },
+          tags: [],
+          status: 'active',
+          isPinned: false,
+          createdAt: '',
+          updatedAt: '',
+        },
+      }),
+    )
+    await user.click(await screen.findByRole('link', { name: 'draft in progress' }))
+    await screen.findByRole('heading', { name: 'edit note' })
+    await user.type(screen.getByLabelText('title'), ' and more')
+
+    // declining keeps the user on the editor, still signed in
+    await user.click(screen.getByRole('button', { name: 'log out' }))
+    expect(confirmSpy).toHaveBeenLastCalledWith('you have unsaved changes. log out anyway?')
+    expect(screen.getByRole('heading', { name: 'edit note' })).toBeInTheDocument()
+    expect(screen.getByLabelText('title')).toHaveValue('draft in progress and more')
+
+    // accepting logs out for real
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 204, json: async () => ({}) } as Response)
+    await user.click(screen.getByRole('button', { name: 'log out' }))
+    expect(await screen.findByRole('heading', { name: 'log in' })).toBeInTheDocument()
+    expect(confirmSpy).toHaveBeenCalledTimes(2)
+  })
 })

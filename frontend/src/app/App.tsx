@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
 import { createBrowserRouter, Link, Navigate, Outlet, RouterProvider } from 'react-router-dom'
 import type { RouteObject } from 'react-router-dom'
+import { anyDirtyForm } from '../lib/dirty-form'
 import { AuthProvider, useAuth } from '../features/auth/AuthContext'
 import { LoginPage } from '../features/auth/LoginPage'
 import { ProtectedRoute } from '../features/auth/ProtectedRoute'
@@ -50,6 +51,10 @@ function AppShell() {
 
   async function handleLogout(): Promise<void> {
     setLogoutError(null)
+    // an open editor registers its unsaved state, so logging out asks first
+    if (anyDirtyForm() && !window.confirm('you have unsaved changes. log out anyway?')) {
+      return
+    }
     try {
       await logOut()
     } catch {

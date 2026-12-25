@@ -121,7 +121,8 @@ describe('note editor', () => {
     view.rerender(<NoteEditor content={newer} onChange={onChange} />)
 
     expect(editor.getText()).toBe('changed on the server')
-    expect(onChange).toHaveBeenCalled()
+    // adopting server content is not a user edit, so nothing is reported back
+    expect(onChange).not.toHaveBeenCalled()
   })
 
   it('leaves the cursor alone when fed back the content it just produced', async () => {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom'
 import { EMPTY_NOTE_DOCUMENT, NoteEditor } from './NoteEditor'
+import { registerDirtyForm } from '../../lib/dirty-form'
 import type { NoteDocument } from './notes.api'
 import { useCreateNote, useNote, useUpdateNote } from './use-notes'
 
@@ -85,6 +86,7 @@ function EditorForm({ heading, noteId, noteTitle, noteContent, saveLabel, refetc
   const saving = createNote.isPending || updateNote.isPending
   const isDirty = titleEdited || contentEdited
 
+
   // when a newer version of the note arrives, fields the user has not touched
   // follow it. edited fields keep the draft, so nothing typed is replaced
   useEffect(() => {
@@ -103,6 +105,8 @@ function EditorForm({ heading, noteId, noteTitle, noteContent, saveLabel, refetc
   // successful save the form is clean at once, so leaving is not blocked
   const dirtyRef = useRef(false)
   dirtyRef.current = isDirty
+  const unregisterDirty = useRef(registerDirtyForm(() => dirtyRef.current))
+  useEffect(() => unregisterDirty.current, [])
 
   // warn before any in-app navigation, such as the header link or the back
   // button, throws away unsaved changes. closing the tab is handled below
@@ -152,6 +156,7 @@ function EditorForm({ heading, noteId, noteTitle, noteContent, saveLabel, refetc
         await createNote.mutateAsync({ title: title.trim(), content })
       }
       dirtyRef.current = false
+      unregisterDirty.current()
       navigate('/', { replace: true })
     } catch {
       setSaveFailed(true)
