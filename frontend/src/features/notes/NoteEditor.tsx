@@ -141,7 +141,12 @@ export function NoteEditor({ content, onChange, onEditorReady, readOnly = false 
     editorProps: { attributes: { class: 'tiptap', 'aria-label': 'note content' } },
     // the toolbar reads the active marks, so it has to render on every change
     shouldRerenderOnTransaction: true,
-    onUpdate: ({ editor: current }) => {
+    onUpdate: ({ editor: current, transaction }) => {
+      // an update is only worth reporting when the document really changed.
+      // switching the editable state also reports one, and nothing was typed then
+      if (!transaction.docChanged) {
+        return
+      }
       const next = current.getJSON() as NoteDocument
       shownContent.current = next
       onChange(next)
@@ -157,7 +162,8 @@ export function NoteEditor({ content, onChange, onEditorReady, readOnly = false 
   }, [content, editor])
 
   useEffect(() => {
-    editor?.setEditable(!readOnly)
+    // the second argument stops the editor from reporting a change, since nothing was typed
+    editor?.setEditable(!readOnly, false)
   }, [editor, readOnly])
 
   if (!editor) {

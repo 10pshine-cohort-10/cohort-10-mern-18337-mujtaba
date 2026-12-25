@@ -149,6 +149,20 @@ describe('note editor', () => {
     expect(editor.state.selection.from).toBe(cursorAfterTyping + 1)
   })
 
+  it('reports no change when it is only mounted, locked or unlocked', async () => {
+    const { editor, view, onChange } = await renderEditor()
+    await act(async () => {
+      editor.setEditable(false)
+      editor.setEditable(true)
+    })
+
+    expect(onChange).not.toHaveBeenCalled()
+    view.rerender(<NoteEditor content={initialDocument} onChange={onChange} readOnly />)
+    view.rerender(<NoteEditor content={initialDocument} onChange={onChange} />)
+
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('can be locked while a save is in flight', async () => {
     const { editor, view, onChange } = await renderEditor()
 
