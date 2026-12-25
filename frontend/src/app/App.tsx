@@ -1,6 +1,7 @@
-import { lazy, Suspense, useState } from 'react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { BrowserRouter, Link, Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
+import { createBrowserRouter, Link, Navigate, Outlet, RouterProvider } from 'react-router-dom'
+import type { RouteObject } from 'react-router-dom'
 import { AuthProvider, useAuth } from '../features/auth/AuthContext'
 import { LoginPage } from '../features/auth/LoginPage'
 import { ProtectedRoute } from '../features/auth/ProtectedRoute'
@@ -11,6 +12,36 @@ import { NotesDashboard } from '../features/notes/NotesDashboard'
 const NoteEditorPage = lazy(() =>
   import('../features/notes/NoteEditorPage').then((module) => ({ default: module.NoteEditorPage })),
 )
+
+function noteEditor(mode: 'create' | 'edit') {
+  return (
+    <Suspense fallback={<p role="status">loading the editor...</p>}>
+      <NoteEditorPage mode={mode} />
+    </Suspense>
+  )
+}
+
+// a data router, rather than BrowserRouter, because only a data router can
+// block navigation, which the editor uses to protect unsaved changes
+const routes: RouteObject[] = [
+  { path: '/login', element: <LoginPage /> },
+  { path: '/signup', element: <SignupPage /> },
+  {
+    path: '/',
+    element: <ProtectedRoute />,
+    children: [
+      {
+        element: <AppShell />,
+        children: [
+          { index: true, element: <NotesDashboard /> },
+          { path: 'notes/new', element: noteEditor('create') },
+          { path: 'notes/:id', element: noteEditor('edit') },
+        ],
+      },
+    ],
+  },
+  { path: '*', element: <Navigate to="/" replace /> },
+]
 
 // the signed in pages share this top bar with the account on it
 function AppShell() {
@@ -57,6 +88,22 @@ function AppShell() {
   )
 }
 
+function RoutedApp() {
+  const { user } = useAuth()
+  const queryClient = useQueryClient()
+  const [router] = useState(() => createBrowserRouter(routes))
+
+  // the cache holds one account's notes. it is dropped on sign out, while no
+  // signed in page is mounted, so the next account on this browser never sees them
+  useEffect(() => {
+    if (user === null) {
+      queryClient.clear()
+    }
+  }, [user, queryClient])
+
+  return <RouterProvider router={router} />
+}
+
 export function App() {
   // one query client for the whole app, created once
   const [queryClient] = useState(
@@ -66,34 +113,7 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/signup" element={<SignupPage />} />
-            <Route element={<ProtectedRoute />}>
-              <Route element={<AppShell />}>
-                <Route path="/" element={<NotesDashboard />} />
-                <Route
-                  path="/notes/new"
-                  element={
-                    <Suspense fallback={<p role="status">loading the editor...</p>}>
-                      <NoteEditorPage mode="create" />
-                    </Suspense>
-                  }
-                />
-                <Route
-                  path="/notes/:id"
-                  element={
-                    <Suspense fallback={<p role="status">loading the editor...</p>}>
-                      <NoteEditorPage mode="edit" />
-                    </Suspense>
-                  }
-                />
-              </Route>
-            </Route>
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </BrowserRouter>
+        <RoutedApp />
       </AuthProvider>
     </QueryClientProvider>
   )

@@ -131,4 +131,45 @@ describe('app', () => {
 
     expect(await screen.findByRole('heading', { name: 'log in' })).toBeInTheDocument()
   })
+
+  it('never shows one account notes to the next account on the same browser', async () => {
+    const user = userEvent.setup()
+    const otherAccount = { ...account, id: 'u2', email: 'bilal@example.com', name: 'Bilal' }
+    queueSignedInVisit({
+      data: [
+        {
+          id: 'n1',
+          title: 'aminas private note',
+          excerpt: 'not for anyone else',
+          tags: [],
+          status: 'active',
+          isPinned: false,
+          createdAt: '',
+          updatedAt: '2026-12-01T09:00:00.000Z',
+        },
+      ],
+      meta: { page: 1, limit: 12, total: 1 },
+    })
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 204, json: async () => ({}) } as Response)
+
+    render(<App />)
+    expect(await screen.findByRole('link', { name: 'aminas private note' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'log out' }))
+    await screen.findByRole('heading', { name: 'log in' })
+
+    // the next account signs in, and their own notes are in no hurry to arrive
+    fetchMock
+      .mockResolvedValueOnce(jsonBody(200, { user: otherAccount, accessToken: 'second-token' }))
+      .mockResolvedValueOnce(new Promise<Response>(() => undefined))
+
+    await user.type(screen.getByLabelText('email'), 'bilal@example.com')
+    await user.type(screen.getByLabelText('password'), 'long enough password')
+    await user.click(screen.getByRole('button', { name: 'log in' }))
+
+    await screen.findByText('signed in as bilal@example.com')
+    expect(screen.queryByRole('link', { name: 'aminas private note' })).not.toBeInTheDocument()
+    expect(screen.queryByText('not for anyone else')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('loading your notes')
+  })
 })
