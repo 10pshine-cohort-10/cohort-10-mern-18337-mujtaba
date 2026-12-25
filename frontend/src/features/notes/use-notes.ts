@@ -24,10 +24,11 @@ export function useNote(id: string | undefined) {
 }
 
 // every write refreshes the lists and the open note, since a change
-// affects both the dashboard and the editor that is showing it
+// affects both the dashboard and the editor that is showing it.
+// the promise is returned, so the write only counts as finished once that refresh is
 function useRefreshNotes() {
   const queryClient = useQueryClient()
-  return () => void queryClient.invalidateQueries({ queryKey: notesKeys.all })
+  return () => queryClient.invalidateQueries({ queryKey: notesKeys.all })
 }
 
 export function useCreateNote() {

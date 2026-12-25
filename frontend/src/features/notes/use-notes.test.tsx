@@ -94,9 +94,9 @@ describe('note hooks', () => {
 
     expect(updateMock).toHaveBeenCalledWith('n1', { isPinned: true })
     expect(deleteMock).toHaveBeenCalledWith('n1')
-    await waitFor(() => {
-      expect(listMock).toHaveBeenCalledTimes(3)
-    })
+    // each write is only done once its refresh has finished, so the dashboard
+    // cannot take another action against a list that is still out of date
+    expect(listMock).toHaveBeenCalledTimes(3)
   })
 
   it('keys the detail query per note id', () => {
