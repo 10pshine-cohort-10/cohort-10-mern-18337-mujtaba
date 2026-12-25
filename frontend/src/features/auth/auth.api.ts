@@ -25,6 +25,9 @@ export async function logOut(): Promise<void> {
   await apiFetch<void>('/api/auth/logout', { method: 'POST' })
 }
 
+// the backend wraps the profile as { user }, so unwrap it here.
+// returning the envelope instead left the app with a user that has no email
 export async function fetchCurrentUser(): Promise<User> {
-  return apiFetch<User>('/api/auth/me')
+  const response = await apiFetch<{ user: User }>('/api/auth/me')
+  return response.user
 }
