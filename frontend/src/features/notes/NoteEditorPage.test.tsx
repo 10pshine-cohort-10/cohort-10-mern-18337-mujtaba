@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { createMemoryRouter, Link, Outlet, RouterProvider } from 'react-router-dom'
+import type { RouteObject } from 'react-router-dom'
 import { ApiError } from '../../lib/api-client'
 import * as api from './notes.api'
 import type { Note } from './notes.api'
@@ -32,10 +33,19 @@ jest.mock('./NoteEditor', () => {
   })
   return {
     EMPTY_NOTE_DOCUMENT: { type: 'doc', content: [{ type: 'paragraph' }] },
-    NoteEditor: ({ initialContent, onChange }: { initialContent: StubDocument; onChange: (value: StubDocument) => void }) => (
+    NoteEditor: ({
+      content,
+      onChange,
+      readOnly,
+    }: {
+      content: StubDocument
+      onChange: (value: StubDocument) => void
+      readOnly?: boolean
+    }) => (
       <textarea
         aria-label="note content"
-        defaultValue={toText(initialContent)}
+        value={toText(content)}
+        readOnly={readOnly}
         onChange={(event) => onChange(fromText(event.target.value))}
       />
     ),
@@ -59,19 +69,40 @@ const storedNote: Note = {
   updatedAt: '2026-12-02T10:00:00.000Z',
 }
 
+// like the app, the editor pages sit under a header with a link back to the notes
+function PageWithHeaderLink() {
+  return (
+    <>
+      <Link to="/">notes</Link>
+      <Outlet />
+    </>
+  )
+}
+
+const routes: RouteObject[] = [
+  { path: '/', element: <p>notes dashboard</p> },
+  {
+    path: '/notes/new',
+    element: <PageWithHeaderLink />,
+    children: [{ index: true, element: <NoteEditorPage mode="create" /> }],
+  },
+  {
+    path: '/notes/:id',
+    element: <PageWithHeaderLink />,
+    children: [{ index: true, element: <NoteEditorPage mode="edit" /> }],
+  },
+]
+
+// only a data router can block navigation, which the page relies on
 function renderPage(at: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const router = createMemoryRouter(routes, { initialEntries: [at] })
+  render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[at]}>
-        <Routes>
-          <Route path="/" element={<p>notes dashboard</p>} />
-          <Route path="/notes/new" element={<NoteEditorPage mode="create" />} />
-          <Route path="/notes/:id" element={<NoteEditorPage mode="edit" />} />
-        </Routes>
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return { queryClient }
 }
 
 describe('note editor page', () => {
@@ -111,6 +142,29 @@ describe('note editor page', () => {
     expect(screen.getByLabelText('title')).toHaveValue('plan')
   })
 
+  it('locks the title and the editor while a save is in flight', async () => {
+    const user = userEvent.setup()
+    let finishSave: (note: Note) => void = () => undefined
+    createMock.mockReturnValueOnce(
+      new Promise<Note>((resolve) => {
+        finishSave = resolve
+      }),
+    )
+    renderPage('/notes/new')
+
+    await user.type(screen.getByLabelText('title'), 'plan')
+    await user.click(screen.getByRole('button', { name: 'create note' }))
+
+    // anything typed now would not be in the request, so nothing can be typed
+    expect(screen.getByLabelText('title')).toBeDisabled()
+    expect(screen.getByLabelText('note content')).toHaveAttribute('readonly')
+
+    await act(async () => {
+      finishSave(storedNote)
+    })
+    expect(await screen.findByText('notes dashboard')).toBeInTheDocument()
+  })
+
   it('goes back without asking when nothing changed', async () => {
     const user = userEvent.setup()
     const confirmSpy = jest.spyOn(window, 'confirm')
@@ -137,6 +191,23 @@ describe('note editor page', () => {
     expect(confirmSpy).toHaveBeenCalledTimes(2)
   })
 
+  it('asks before the header link discards unsaved changes', async () => {
+    const user = userEvent.setup()
+    const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    fetchNoteMock.mockResolvedValueOnce(storedNote)
+    renderPage('/notes/n1')
+
+    await user.type(await screen.findByLabelText('title'), ' (draft)')
+    await user.click(screen.getByRole('link', { name: 'notes' }))
+    expect(screen.getByRole('heading', { name: 'edit note' })).toBeInTheDocument()
+    expect(screen.getByLabelText('title')).toHaveValue('weekly plan (draft)')
+
+    await user.click(screen.getByRole('link', { name: 'notes' }))
+
+    expect(await screen.findByText('notes dashboard')).toBeInTheDocument()
+    expect(confirmSpy).toHaveBeenCalledTimes(2)
+  })
+
   it('loads a note and saves the changes to it', async () => {
     const user = userEvent.setup()
     renderPage('/notes/n1')
@@ -157,10 +228,55 @@ describe('note editor page', () => {
     expect(await screen.findByText('notes dashboard')).toBeInTheDocument()
   })
 
+  it('keeps the open draft when a background refresh of the note fails', async () => {
+    const user = userEvent.setup()
+    const { queryClient } = renderPage('/notes/n1')
+    await user.type(await screen.findByLabelText('title'), ' (draft)')
+
+    fetchNoteMock.mockRejectedValueOnce(new ApiError(500, 'INTERNAL_ERROR', 'server down'))
+    await act(async () => {
+      await queryClient.invalidateQueries()
+    })
+
+    expect(screen.getByRole('heading', { name: 'edit note' })).toBeInTheDocument()
+    expect(screen.getByLabelText('title')).toHaveValue('weekly plan (draft)')
+    expect(await screen.findByRole('status')).toHaveTextContent('could not be refreshed')
+  })
+
+  it('shows a newer version of the note in fields that were not edited', async () => {
+    const { queryClient } = renderPage('/notes/n1')
+    await screen.findByLabelText('title')
+
+    fetchNoteMock.mockResolvedValueOnce({
+      ...storedNote,
+      title: 'renamed in another tab',
+      content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'tuesday' }] }] },
+    })
+    await act(async () => {
+      await queryClient.invalidateQueries()
+    })
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('title')).toHaveValue('renamed in another tab')
+    })
+    expect(screen.getByLabelText('note content')).toHaveValue('tuesday')
+  })
+
+  it('keeps the typed title when a newer version of the note arrives', async () => {
+    const user = userEvent.setup()
+    const { queryClient } = renderPage('/notes/n1')
+    await user.type(await screen.findByLabelText('title'), ' (mine)')
+
+    fetchNoteMock.mockResolvedValueOnce({ ...storedNote, title: 'renamed in another tab' })
+    await act(async () => {
+      await queryClient.invalidateQueries()
+    })
+
+    expect(screen.getByLabelText('title')).toHaveValue('weekly plan (mine)')
+  })
+
   it('shows a not found message when the note cannot be loaded', async () => {
-    fetchNoteMock.mockRejectedValueOnce(
-      new ApiError(404, 'NOT_FOUND', 'note not found'),
-    )
+    fetchNoteMock.mockRejectedValueOnce(new ApiError(404, 'NOT_FOUND', 'note not found'))
     renderPage('/notes/n1')
 
     expect(await screen.findByText(/could not load this note/)).toBeInTheDocument()

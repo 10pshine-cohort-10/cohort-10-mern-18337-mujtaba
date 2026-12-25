@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom'
+import { useState } from 'react'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Editor } from '@tiptap/react'
@@ -14,14 +15,23 @@ interface EditorHandle {
   editor: Editor | null
 }
 
-async function renderEditor(initialContent: NoteDocument = initialDocument) {
+async function renderEditor(content: NoteDocument = initialDocument) {
   const handle: EditorHandle = { editor: null }
   const onChange = jest.fn()
-  render(<NoteEditor initialContent={initialContent} onChange={onChange} onEditorReady={(editor) => (handle.editor = editor)} />)
+  const view = render(
+    <NoteEditor content={content} onChange={onChange} onEditorReady={(editor) => (handle.editor = editor)} />,
+  )
   await waitFor(() => {
     expect(handle.editor).not.toBeNull()
   })
-  return { editor: handle.editor as Editor, onChange }
+  return { editor: handle.editor as Editor, onChange, view }
+}
+
+// the way the note page uses the editor: the document is state that the
+// editor's own changes are fed back into
+function StatefulEditor({ onEditorReady }: { onEditorReady: (editor: Editor) => void }) {
+  const [content, setContent] = useState<NoteDocument>(initialDocument)
+  return <NoteEditor content={content} onChange={setContent} onEditorReady={onEditorReady} />
 }
 
 describe('note editor', () => {
@@ -98,5 +108,54 @@ describe('note editor', () => {
     await renderEditor()
 
     expect(screen.queryByRole('button', { name: 'underline' })).not.toBeInTheDocument()
+  })
+
+  it('shows a newer version of the content when it arrives', async () => {
+    const { editor, view, onChange } = await renderEditor()
+    onChange.mockClear()
+
+    const newer: NoteDocument = {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'changed on the server' }] }],
+    }
+    view.rerender(<NoteEditor content={newer} onChange={onChange} />)
+
+    expect(editor.getText()).toBe('changed on the server')
+    expect(onChange).toHaveBeenCalled()
+  })
+
+  it('leaves the cursor alone when fed back the content it just produced', async () => {
+    const handle: EditorHandle = { editor: null }
+    render(<StatefulEditor onEditorReady={(editor) => (handle.editor = editor)} />)
+    await waitFor(() => {
+      expect(handle.editor).not.toBeNull()
+    })
+    const editor = handle.editor as Editor
+    act(() => {
+      editor.commands.focus('end')
+    })
+
+    // each edit is fed back through the parent, which re-renders the editor
+    await act(async () => {
+      editor.commands.insertContent(' world')
+    })
+    const cursorAfterTyping = editor.state.selection.from
+
+    await act(async () => {
+      editor.commands.insertContent('!')
+    })
+
+    expect(editor.getText()).toBe('hello world!')
+    expect(editor.state.selection.from).toBe(cursorAfterTyping + 1)
+  })
+
+  it('can be locked while a save is in flight', async () => {
+    const { editor, view, onChange } = await renderEditor()
+
+    view.rerender(<NoteEditor content={initialDocument} onChange={onChange} readOnly />)
+
+    expect(editor.isEditable).toBe(false)
+    expect(screen.getByRole('button', { name: 'bold' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'link' })).toBeDisabled()
   })
 })

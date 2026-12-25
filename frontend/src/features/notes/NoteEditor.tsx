@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import type { Editor } from '@tiptap/react'
 import Placeholder from '@tiptap/extension-placeholder'
@@ -5,9 +6,12 @@ import StarterKit from '@tiptap/starter-kit'
 import type { NoteDocument } from './notes.api'
 
 export interface NoteEditorProps {
-  initialContent: NoteDocument
+  // the document to show. when it changes to a newer version, the editor follows
+  content: NoteDocument
   onChange: (content: NoteDocument) => void
   onEditorReady?: (editor: Editor) => void
+  // locked while a save is in flight, so nothing typed then is thrown away
+  readOnly?: boolean
 }
 
 export const EMPTY_NOTE_DOCUMENT: NoteDocument = { type: 'doc', content: [{ type: 'paragraph' }] }
@@ -116,7 +120,11 @@ function addLink(editor: Editor): void {
   }
 }
 
-export function NoteEditor({ initialContent, onChange, onEditorReady }: NoteEditorProps) {
+export function NoteEditor({ content, onChange, onEditorReady, readOnly = false }: NoteEditorProps) {
+  // the document currently shown. content that this editor produced itself is not
+  // pushed back in, which would put the cursor back at the start on every keystroke
+  const shownContent = useRef(content)
+
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -128,13 +136,29 @@ export function NoteEditor({ initialContent, onChange, onEditorReady }: NoteEdit
       }),
       Placeholder.configure({ placeholder: 'start writing...' }),
     ],
-    content: initialContent,
+    content,
+    editable: !readOnly,
     editorProps: { attributes: { class: 'tiptap', 'aria-label': 'note content' } },
     // the toolbar reads the active marks, so it has to render on every change
     shouldRerenderOnTransaction: true,
-    onUpdate: ({ editor: current }) => onChange(current.getJSON() as NoteDocument),
+    onUpdate: ({ editor: current }) => {
+      const next = current.getJSON() as NoteDocument
+      shownContent.current = next
+      onChange(next)
+    },
     onCreate: ({ editor: current }) => onEditorReady?.(current),
   })
+
+  useEffect(() => {
+    if (editor && shownContent.current !== content) {
+      shownContent.current = content
+      editor.commands.setContent(content)
+    }
+  }, [content, editor])
+
+  useEffect(() => {
+    editor?.setEditable(!readOnly)
+  }, [editor, readOnly])
 
   if (!editor) {
     return null
@@ -150,14 +174,19 @@ export function NoteEditor({ initialContent, onChange, onEditorReady }: NoteEdit
             key={action.label}
             type="button"
             aria-pressed={action.active}
-            disabled={action.disabled}
+            disabled={action.disabled || readOnly}
             onClick={action.run}
             className={`${buttonClass} ${action.active ? 'bg-slate-200' : ''}`}
           >
             {action.label}
           </button>
         ))}
-        <button type="button" onClick={() => addLink(editor)} className={buttonClass}>
+        <button
+          type="button"
+          onClick={() => addLink(editor)}
+          disabled={readOnly}
+          className={buttonClass}
+        >
           link
         </button>
       </div>

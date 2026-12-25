@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom'
 import { EMPTY_NOTE_DOCUMENT, NoteEditor } from './NoteEditor'
 import type { NoteDocument } from './notes.api'
 import { useCreateNote, useNote, useUpdateNote } from './use-notes'
@@ -17,8 +17,8 @@ function CreateNote() {
     <EditorForm
       heading="new note"
       noteId={undefined}
-      initialTitle=""
-      initialContent={EMPTY_NOTE_DOCUMENT}
+      noteTitle=""
+      noteContent={EMPTY_NOTE_DOCUMENT}
       saveLabel="create note"
     />
   )
@@ -28,11 +28,20 @@ function EditNote() {
   const { id } = useParams()
   const noteQuery = useNote(id)
 
-  if (noteQuery.isPending) {
+  // a loaded note stays on screen even if a later refresh fails, so an open
+  // draft survives a network blip. the error page is only for having nothing to show
+  if (noteQuery.data) {
+    const note = noteQuery.data
     return (
-      <p role="status" className="text-slate-600">
-        loading your note...
-      </p>
+      <EditorForm
+        key={note.id}
+        heading="edit note"
+        noteId={note.id}
+        noteTitle={note.title}
+        noteContent={note.content}
+        saveLabel="save note"
+        refetchFailed={noteQuery.isError}
+      />
     )
   }
 
@@ -47,31 +56,27 @@ function EditNote() {
     )
   }
 
-  const note = noteQuery.data
   return (
-    <EditorForm
-      key={note.id}
-      heading="edit note"
-      noteId={note.id}
-      initialTitle={note.title}
-      initialContent={note.content}
-      saveLabel="save note"
-    />
+    <p role="status" className="text-slate-600">
+      loading your note...
+    </p>
   )
 }
 
 interface EditorFormProps {
   heading: string
   noteId: string | undefined
-  initialTitle: string
-  initialContent: NoteDocument
+  // the latest version from the server
+  noteTitle: string
+  noteContent: NoteDocument
   saveLabel: string
+  refetchFailed?: boolean
 }
 
-function EditorForm({ heading, noteId, initialTitle, initialContent, saveLabel }: EditorFormProps) {
+function EditorForm({ heading, noteId, noteTitle, noteContent, saveLabel, refetchFailed = false }: EditorFormProps) {
   const navigate = useNavigate()
-  const [title, setTitle] = useState(initialTitle)
-  const [content, setContent] = useState(initialContent)
+  const [title, setTitle] = useState(noteTitle)
+  const [content, setContent] = useState(noteContent)
   const [titleEdited, setTitleEdited] = useState(false)
   const [contentEdited, setContentEdited] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
@@ -80,7 +85,43 @@ function EditorForm({ heading, noteId, initialTitle, initialContent, saveLabel }
   const saving = createNote.isPending || updateNote.isPending
   const isDirty = titleEdited || contentEdited
 
-  // warn before closing the tab with unsaved changes
+  // when a newer version of the note arrives, fields the user has not touched
+  // follow it. edited fields keep the draft, so nothing typed is replaced
+  useEffect(() => {
+    if (!titleEdited) {
+      setTitle(noteTitle)
+    }
+  }, [noteTitle, titleEdited])
+
+  useEffect(() => {
+    if (!contentEdited) {
+      setContent(noteContent)
+    }
+  }, [noteContent, contentEdited])
+
+  // the blocker callback closes over the dirty state of one render. after a
+  // successful save the form is clean at once, so leaving is not blocked
+  const dirtyRef = useRef(false)
+  dirtyRef.current = isDirty
+
+  // warn before any in-app navigation, such as the header link or the back
+  // button, throws away unsaved changes. closing the tab is handled below
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      dirtyRef.current && currentLocation.pathname !== nextLocation.pathname,
+  )
+
+  useEffect(() => {
+    if (blocker.state !== 'blocked') {
+      return
+    }
+    if (window.confirm('discard your unsaved changes?')) {
+      blocker.proceed()
+    } else {
+      blocker.reset()
+    }
+  }, [blocker])
+
   useEffect(() => {
     if (!isDirty) {
       return
@@ -94,12 +135,12 @@ function EditorForm({ heading, noteId, initialTitle, initialContent, saveLabel }
 
   function handleTitleChange(value: string): void {
     setTitle(value)
-    setTitleEdited(value !== initialTitle)
+    setTitleEdited(true)
   }
 
   function handleContentChange(value: NoteDocument): void {
     setContent(value)
-    setContentEdited(JSON.stringify(value) !== JSON.stringify(initialContent))
+    setContentEdited(true)
   }
 
   async function handleSave(): Promise<void> {
@@ -110,16 +151,10 @@ function EditorForm({ heading, noteId, initialTitle, initialContent, saveLabel }
       } else {
         await createNote.mutateAsync({ title: title.trim(), content })
       }
+      dirtyRef.current = false
       navigate('/', { replace: true })
     } catch {
       setSaveFailed(true)
-    }
-  }
-
-  function handleCancel(): void {
-    const mayLeave = !isDirty || window.confirm('discard your unsaved changes?')
-    if (mayLeave) {
-      navigate('/')
     }
   }
 
@@ -133,6 +168,12 @@ function EditorForm({ heading, noteId, initialTitle, initialContent, saveLabel }
     >
       <h1 className="mb-4 text-2xl font-semibold">{heading}</h1>
 
+      {refetchFailed ? (
+        <p role="status" className="mb-4 rounded bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          this note could not be refreshed, you are editing the last loaded version
+        </p>
+      ) : null}
+
       <div className="mb-4">
         <label htmlFor="note-title" className="mb-1 block text-sm font-medium">
           title
@@ -144,13 +185,14 @@ function EditorForm({ heading, noteId, initialTitle, initialContent, saveLabel }
           onChange={(event) => handleTitleChange(event.target.value)}
           maxLength={200}
           placeholder="Untitled"
-          className="w-full rounded border border-slate-300 px-3 py-2 focus:border-slate-500 focus:outline-none"
+          disabled={saving}
+          className="w-full rounded border border-slate-300 px-3 py-2 focus:border-slate-500 focus:outline-none disabled:opacity-60"
         />
       </div>
 
       <div className="mb-4">
         <span className="mb-1 block text-sm font-medium">content</span>
-        <NoteEditor initialContent={initialContent} onChange={handleContentChange} />
+        <NoteEditor content={content} onChange={handleContentChange} readOnly={saving} />
       </div>
 
       {saveFailed ? (
@@ -169,7 +211,7 @@ function EditorForm({ heading, noteId, initialTitle, initialContent, saveLabel }
         </button>
         <button
           type="button"
-          onClick={handleCancel}
+          onClick={() => navigate('/')}
           disabled={saving}
           className="rounded border border-slate-300 px-4 py-2 hover:bg-slate-100 disabled:opacity-50"
         >
